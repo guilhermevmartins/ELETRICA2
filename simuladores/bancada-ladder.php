@@ -6,6 +6,26 @@
 <title>Bancada Ladder · Automação</title>
 <script src="../assets/modulo.js"></script>
 <style>
+#blockGroup{width:100%;margin:0 0 8px;font-size:12px;min-width:0}
+#toolsLD button[hidden]{display:none!important}
+#ladder .numericLD{min-width:108px;height:64px}
+#ladder .numericLD small{font-size:10px;max-width:140px;overflow:hidden;text-overflow:ellipsis}
+#ladder .wordValue{top:46px;color:#83dfb0}
+#ladder[aria-readonly=true] .contact{cursor:default}
+#ladder{touch-action:pan-x pan-y;overscroll-behavior:contain}
+#analogPanel{margin:12px 0;padding:12px;background:#17191e;border:1px solid #3a3c45;border-radius:8px;font-size:12px}
+.analogHeading{display:flex;justify-content:space-between;gap:10px;margin-bottom:10px}.analogHeading span{color:#77d7e3}
+.analogChannel{display:grid;grid-template-columns:155px minmax(60px,1fr) 135px;gap:10px;align-items:center;margin:8px 0}
+.analogChannel input{width:100%;accent-color:#dd4352}.analogChannel output{text-align:right;font:12px Consolas,monospace;color:#8de7ed}
+.analogHelp{font-size:11px;color:#b3bdca;line-height:1.5;margin:8px 0!important}
+#mixerRecipe{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:10px 0;border-top:1px solid #363942}
+#mixerRecipe label{display:grid;gap:5px}#mixerRecipe input{width:100px}#mixerRecipe button{font-size:12px}
+#mixerStatus{padding:10px;background:#20303b;border-left:3px solid #5bc4d5;line-height:1.6}
+#wordMonitor{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px;font:11px Consolas,monospace}
+#numericError{display:block;color:#ffb1b6;margin-top:8px;min-height:1em}
+@media(max-width:650px){.analogChannel{grid-template-columns:1fr 1fr}.analogChannel label{grid-column:1/-1}#wordMonitor{grid-template-columns:1fr 1fr}}
+</style>
+<style>
 :root{color-scheme:light;--ink:#182d35;--muted:#486169;--line:#d4e1e2;--paper:#fff;--bg:#edf3f2;--green:#116650;--on:#118467;--orange:#a04716;font-family:"Segoe UI",system-ui,sans-serif}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}button,select,input{font:inherit}button,select,input[type=number]{background:white;color:var(--ink);border:1px solid #a9bec2;border-radius:7px;padding:.42rem .65rem}button{cursor:pointer;font-weight:600}button:hover{background:#e8f3f0}button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #156fed;outline-offset:2px}.primary{background:var(--green);color:white;border-color:var(--green)}.primary:hover{background:#0c5341}.danger{color:#952f2e}.icon{min-width:30px;padding:.27rem .42rem}.small{font-size:.83rem}.mono{font-family:Consolas,monospace}.muted{color:var(--muted)}.empty{padding:1rem;border:1px dashed #9cb5b4;border-radius:8px;color:var(--muted)}
 header{background:#122e35;color:white;padding:1.2rem max(1.4rem,calc((100vw - 1470px)/2));display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}header h1{font-size:1.75rem;margin:0;letter-spacing:-.035em}header p{margin:.24rem 0 0;color:#c0d9d8}#mode{padding:.35rem .72rem;border:1px solid #789598;border-radius:20px;font:700 .83rem Consolas,monospace}#mode.live{background:#9de5c7;color:#173e32;border-color:#9de5c7}
@@ -87,6 +107,11 @@ button,select,input[type=number]{background:#2c2b30;color:#f0eced;border-color:#
 #ladderCard{overflow:visible}#ladder .outputsLD{display:flex;flex-direction:column;border-left:2px solid #827d83;align-self:stretch;justify-content:center}
 #ladder .outputsLD .action{min-height:58px;height:58px}#ladder .outputsLD:has(.action:only-child){border-left:0}
 @media(max-width:540px){.ladderWorkspace{grid-template-columns:minmax(0,1fr) 116px;gap:5px}.ladderPalette{padding:4px}.ladderPalette #toolsLD button{min-width:0;padding:5px 2px}}
+</style><style>
+/* RUN locks editing without disabling mouse, touch or scrollbar navigation. */
+#ladder[data-running="true"] button:disabled{opacity:1;cursor:default}
+#ladder[data-running="true"] .contact{touch-action:pan-x pan-y}
+#ladder[data-running="true"] .insertLD{display:none}
 </style></head>
 <body>
 <header><div><h1>Bancada Ladder</h1><p>Laboratório de automação industrial</p></div><span id="mode">STOP</span></header>
@@ -120,8 +145,62 @@ const TIMERS = ['T0','T1','T2','T3'];
 const contact = (tag, type='NO') => ({tag,type});
 const rung = (tag, branches, ms) => ({tag, branches, type: ms === undefined ? 'COIL' : 'TON', ms: ms ?? 2000});
 const rowOutputs=row=>[row,...(row.outputs??[])];
+
+const ANALOG=['AI0','AI1','AI2'];
+const WORDS=Array.from({length:16},(_,i)=>'MW'+i);
+const NUMERIC=['MOV','ADD','SUB','MUL','DIV'];
+const COMPARE={GT:'>',GE:'≥',LT:'<',LE:'≤',EQ:'=',NE:'≠'};
+const numericOperand=v=>(typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1e9)||ANALOG.includes(v)||WORDS.includes(v);
+function numericValue(s,v){return ANALOG.includes(v)?s.analog[v]:WORDS.includes(v)?s.words[v]:Number(v);}
+function numericCondition(s,c){
+  const a=numericValue(s,c.a),b=numericValue(s,c.b);
+  if(!Number.isFinite(a)||!Number.isFinite(b))return false;
+  return {GT:a>b,GE:a>=b,LT:a<b,LE:a<=b,EQ:a===b,NE:a!==b}[c.type]??false;
+}
+function newMixer(){
+  return {a:0,b:0,stockA:100,stockB:100,targetA:30,targetB:20,mixedMs:0,batches:0,good:0,pulseMs:0,discharge:null,last:'',warning:''};
+}
+function sampleSensors(s){
+  sampleAnalog(s);
+  if(s.sorter)sortSensors(s);
+  if(s.id==='belt')s.inputs.I2=s.position>=.91;
+  if(s.id==='tank'){s.inputs.I2=s.level<=25;s.inputs.I3=s.level>=80;}
+}
+function sampleAnalog(s){
+  if(s.mixer){
+    const m=s.mixer;s.level=m.a+m.b;
+    s.analog.AI0=Math.round(s.level*300);s.analog.AI1=Math.round(m.targetA*300);s.analog.AI2=Math.round(m.targetB*300);
+    s.inputs.I2=s.level<=.00001;s.inputs.I3=s.level>=99.99;s.inputs.I4=m.stockA>.00001;s.inputs.I5=m.stockB>.00001;s.inputs.I6=m.pulseMs>0;
+  }else if(s.id==='tank')s.analog.AI0=Math.round(s.level*300);
+}
+function advanceMixer(s,dt){
+  const m=s.mixer,sec=dt/1000;m.warning='';m.pulseMs=Math.max(0,m.pulseMs-dt);
+  const a=on(s,'Q0')?Math.min(m.stockA,5*sec):0,b=on(s,'Q1')?Math.min(m.stockB,4*sec):0;
+  const room=Math.max(0,100-m.a-m.b),fraction=a+b?Math.min(1,room/(a+b)):1;
+  m.a+=a*fraction;m.b+=b*fraction;m.stockA=Math.max(0,m.stockA-a*fraction);m.stockB=Math.max(0,m.stockB-b*fraction);
+  if(a*fraction+b*fraction>0){m.mixedMs=0;if(m.discharge)m.discharge.invalid=true;}
+  if(a+b>room+.000001)m.warning='Tanque cheio: as válvulas de entrada continuam comandadas.';
+  if((on(s,'Q0')&&!s.inputs.I4)||(on(s,'Q1')&&!s.inputs.I5))m.warning='Reservatório de alimentação vazio.';
+  if(on(s,'Q2')){s.angle+=sec*5;if(m.a+m.b>.01&&!on(s,'Q0')&&!on(s,'Q1')&&!on(s,'Q3'))m.mixedMs+=dt;}
+  if(on(s,'Q3')&&m.a+m.b>0){
+    if(!m.discharge)m.discharge={a:0,b:0,mixedMs:m.mixedMs,invalid:false,targetA:m.targetA,targetB:m.targetB};
+    const d=m.discharge,total=m.a+m.b,amount=Math.min(total,8*sec),da=amount*m.a/total,db=amount*m.b/total;
+    d.a+=da;d.b+=db;m.a=Math.max(0,m.a-da);m.b=Math.max(0,m.b-db);
+    if(on(s,'Q0')||on(s,'Q1')){d.invalid=true;m.warning='Entrada e descarga simultâneas: lote inválido.';}
+    if(m.a+m.b<.000001){
+      m.a=m.b=0;m.batches++;
+      const good=!d.invalid&&Math.abs(d.a-d.targetA)<=.5&&Math.abs(d.b-d.targetB)<=.5&&d.mixedMs>=5000-CYCLE; // TON and physical actuation differ by at most one scan.
+      if(good)m.good++;
+      m.last=(good?'Lote aprovado':'Rever dosagem ou mistura')+' · A '+d.a.toFixed(1)+' L / B '+d.b.toFixed(1)+' L · mistura '+(d.mixedMs/1000).toFixed(1)+' s';
+      m.pulseMs=500;m.discharge=null;m.mixedMs=0;
+    }
+  }
+  sampleAnalog(s);
+}
+
 function isMemoryCoil(type){return type==='SET'||type==='RESET';}
 function outputTags(type,plant){
+  if(NUMERIC.includes(type))return WORDS;
   if(isMemoryCoil(type))return MEMORY;
   if(type==='TON')return TIMERS;
   return [...Object.keys(plant.q),...MEMORY];
@@ -222,6 +301,26 @@ const cfg = {
     ]
   }
 };
+
+cfg.mixer={
+  name:'Misturador · dosagem analógica',
+  i:{I0:'Partida',I1:'Parada',I2:'Tanque vazio',I3:'Nível máximo',I4:'Produto A disponível',I5:'Produto B disponível',I6:'Lote descarregado'},
+  q:{Q0:'Entrada A',Q1:'Entrada B',Q2:'Agitador',Q3:'Descarga',Q4:'Ciclo concluído'},
+  buttons:[['I0','Partida'],['I1','Parada']],
+  commands:[
+    'Programe o ciclo completo neste mesmo editor Ladder. Use I0 para iniciar e I1 para parar.',
+    'AI0 mede o nível de 0 a 100 L. AI1 e AI2 são as quantidades de A e B desejadas na receita. Cada sinal é de 0 a 10 V e chega ao CLP como 0 a 30000.',
+    'MOV copia o valor bruto. Use MUL, DIV, ADD e SUB para calcular as quantidades em MW e comparadores para controlar a dosagem. Para uma rede incondicional, escolha o contato TRUE.',
+    'Dose A e depois B. Feche as entradas e misture por pelo menos 5 segundos antes de descarregar. Sinalize a conclusão em Q4.',
+    'Um lote é aprovado com tolerância de ±0,5 L por produto. Adicionar produto após iniciar a descarga invalida o lote. Vazões: A 5 L/s, B 4 L/s e descarga 8 L/s.'
+  ],
+  tests:[
+    ['Conclui a receita 30 L de A + 20 L de B com mistura de 5 s',state=>{pulse(state,'I0');for(let i=0;i<2400&&!state.mixer.batches;i++)tick(state);return state.mixer.good===1;}],
+    ['Adapta a dosagem às referências de 20 L de A + 40 L de B',state=>{state.mixer.targetA=20;state.mixer.targetB=40;sampleAnalog(state);pulse(state,'I0');for(let i=0;i<2400&&!state.mixer.batches;i++)tick(state);return state.mixer.good===1;}],
+    ['A parada desliga as válvulas e o agitador',state=>{pulse(state,'I0');advance(state,1000);if(!['Q0','Q1','Q2','Q3'].some(tag=>on(state,tag)))return false;state.inputs.I1=true;advance(state,150);return ['Q0','Q1','Q2','Q3'].every(tag=>!on(state,tag));}]
+  ]
+};
+
 const sortNames=['Baixa','Média','Alta','Final'];
 const sortStations=[.56,.73,.90];
 const heightStations=[.055,.145,.235];
@@ -346,9 +445,10 @@ function testSortBatch(s,pieces){
     line.counts.every((n,i)=>n===pieces.filter(([height])=>height===i+1).length);
 }
 function newState(id, program){
-  return {id,program,sorter:id==='sorter'?newSorter():null,inputs:{},bits:{},elapsed:{},trace:[],position:0,level:20,consume:false,angle:0,time:0,unsafe:false};
+  const state={id,program,sorter:id==='sorter'?newSorter():null,mixer:id==='mixer'?newMixer():null,analog:{AI0:0,AI1:0,AI2:0},words:Object.fromEntries(WORDS.map(tag=>[tag,0])),errors:[],inputs:{},bits:{},elapsed:{},trace:[],position:0,level:20,consume:false,angle:0,time:0,unsafe:false};
+  sampleSensors(state);return state;
 }
-function on(s,tag){return Boolean(tag.startsWith('I')?s.inputs[tag]:s.bits[tag]);}
+function on(s,tag){return tag==='TRUE'||Boolean(tag.startsWith('I')?s.inputs[tag]:s.bits[tag]);}
 function off(s){return Object.keys(cfg[s.id].q).every(tag=>!on(s,tag));}
 // A sequence contains contacts or parallel groups. Each lane is a sequence of its own.
 function energized(s,row){
@@ -361,7 +461,7 @@ function energized(s,row){
           const outputs=slot.map(lane=>scan(lane,flow));
           flow=outputs.some(Boolean);
         }else{
-          flow=flow&&(slot.type==='NO'?on(s,slot.tag):!on(s,slot.tag));
+          flow=flow&&(Object.hasOwn(COMPARE,slot.type)?numericCondition(s,slot):slot.type==='NO'?on(s,slot.tag):!on(s,slot.tag));
           contacts.push(flow);
         }
       }
@@ -372,12 +472,7 @@ function energized(s,row){
   });
 }
 function tick(s,dt=CYCLE){
-  if(s.sorter)sortSensors(s);
-  if(s.id==='belt') s.inputs.I2=s.position>=.91;
-  if(s.id==='tank'){
-    s.inputs.I2=s.level<=25;
-    s.inputs.I3=s.level>=80;
-  }
+  sampleSensors(s);s.errors=[];
   s.trace=s.program.map(row=>{
     const branches=energized(s,row);
     const power=branches.some(branch=>branch.power);
@@ -392,7 +487,13 @@ function tick(s,dt=CYCLE){
   advancePlant(s,dt);
 }
 function applyOutput(s,row,power,dt){
-    if(row.type==='TON'){
+    if(NUMERIC.includes(row.type)){
+      if(!power)return;
+      const a=numericValue(s,row.a),b=numericValue(s,row.b);let value=NaN;
+      switch(row.type){case 'MOV':value=a;break;case 'ADD':value=a+b;break;case 'SUB':value=a-b;break;case 'MUL':value=a*b;break;case 'DIV':value=b===0?NaN:a/b;break;}
+      if(Number.isFinite(value))s.words[row.tag]=value;
+      else s.errors.push(row.type+' em '+row.tag+': resultado inválido'+(row.type==='DIV'&&b===0?' (divisão por zero)':'')+'. Destino preservado.');
+    }else if(row.type==='TON'){
       s.elapsed[row.tag]=power?Math.min(row.ms,(s.elapsed[row.tag]??0)+dt):0;
       s.bits[row.tag]=power&&s.elapsed[row.tag]>=row.ms;
     } else if(isMemoryCoil(row.type)){
@@ -402,6 +503,7 @@ function applyOutput(s,row,power,dt){
     }
  }
 function advancePlant(s,dt){
+  if(s.mixer)advanceMixer(s,dt);
   if(s.id==='fan'){
     s.unsafe ||= on(s,'Q1')&&on(s,'Q2');
     if(on(s,'Q0')&&(on(s,'Q1')||on(s,'Q2')))s.angle+=on(s,'Q2')?.30:.19;
@@ -412,7 +514,7 @@ function advancePlant(s,dt){
     s.level=Math.max(0,Math.min(100,s.level+inflow-(s.consume?.27:0)));
   }
   if(s.sorter){advanceSorter(s,dt);sortSensors(s);}
-  s.time+=CYCLE;
+  sampleSensors(s);s.time+=dt;
 }
 function advance(s,ms){for(let t=0;t<ms;t+=CYCLE)tick(s);}
 function pulse(s,tag){s.inputs[tag]=true;advance(s,150);s.inputs[tag]=false;advance(s,150);}
@@ -428,10 +530,11 @@ function check(id,program){
 const el = id=>document.getElementById(id);
 const storeKey='bancada-ladder-aluno-v2';
 let saved={};
-let lastScenario='fan',restoredTitle='';
+let lastScenario='fan',restoredTitle='',storageWarning='',storedSnapshot=null;
 try{
   const current=localStorage.getItem(storeKey);
-  const previous=JSON.parse(current??localStorage.getItem('bancada-ladder-v1')??'{}');
+  storedSnapshot=current??localStorage.getItem('bancada-ladder-v1');
+  const previous=JSON.parse(storedSnapshot??'{}');
   restoredTitle=typeof previous.title==='string'?previous.title.slice(0,100):'';
   saved=previous.programs||{};
   if(current===null){
@@ -443,18 +546,15 @@ try{
       if((hash>>>0)===factorySignatures[key])delete saved[key];
     }
   }
-  // Older browser saves stored one contact per lane directly in each parallel group.
-  for(const rows of Object.values(saved)){
-    for(const row of rows){
-      for(const branch of row.branches){
-        branch.forEach((slot,i)=>{
-          if(Array.isArray(slot)&&!Array.isArray(slot[0]))branch[i]=slot.map(c=>[c]);
-        });
-      }
-    }
-  }
   if(Object.hasOwn(cfg,previous.id))lastScenario=previous.id;
-}catch{}
+}catch{saved={};storageWarning='O armazenamento salvo não pôde ser lido. Abra uma cópia do projeto em JSON.';}
+const recoveredPrograms=recoverStoredPrograms(saved);
+saved=recoveredPrograms.programs;
+if(recoveredPrograms.rejected.length)storageWarning='Programa salvo inválido em: '+recoveredPrograms.rejected.join(', ')+'. Os demais exercícios foram recuperados.';
+if(storageWarning&&storedSnapshot!==null){
+  try{localStorage.setItem(storeKey+'-recovery-backup',storedSnapshot);}catch{}
+}
+if(location.hash==='#mixer')lastScenario='mixer';
 let id=lastScenario;
 let s=newState(id,programFor(id));
 let running=false;
@@ -512,45 +612,94 @@ const projectStatus=el('projectStatus');
 function allPrograms(){
   return Object.fromEntries(Object.keys(cfg).map(key=>[key,key===id?s.program:programFor(key)]));
 }
+
+function validateProgramForScenario(exercise,rows){
+  const programs=Object.fromEntries(Object.keys(cfg).map(key=>[key,key===exercise?rows:[]]));
+  return parseProject(JSON.stringify({format:'bancada-ladder',version:6,title:'Validação',exercise,programs})).programs[exercise];
+}
+function recoverStoredPrograms(raw){
+  const programs={},rejected=[];
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return {programs,rejected:['armazenamento']};
+  for(const key of Object.keys(cfg)){
+    if(!Object.hasOwn(raw,key))continue;
+    try{
+      const rows=JSON.parse(JSON.stringify(raw[key]));
+      function migrate(slot,depth=0){
+        if(!Array.isArray(slot))return slot;
+        if(depth>12)throw Error('Paralelos excessivamente aninhados.');
+        if(slot.length&&!Array.isArray(slot[0]))return slot.map(contact=>[contact]);
+        return slot.map(lane=>lane.map(child=>migrate(child,depth+1)));
+      }
+      for(const row of rows)row.branches=row.branches.map(branch=>branch.map(slot=>migrate(slot)));
+      programs[key]=validateProgramForScenario(key,rows);
+    }catch{programs[key]=[];rejected.push(cfg[key].name);}
+  }
+  return {programs,rejected};
+}
+function programProblems(program){
+  const problems=[],written=new Map();
+  program.forEach((row,ri)=>{
+    if(!row.branches.some(branch=>branch.length))return;
+    rowOutputs(row).forEach(output=>{
+      if(!output.tag){problems.push('Linha '+(ri+1)+' precisa de um endereço de saída.');return;}
+      const previous=written.get(output.tag);
+      const sequentialNumbers=NUMERIC.includes(previous)&&NUMERIC.includes(output.type);
+      if(previous&&!sequentialNumbers&&!(isMemoryCoil(previous)&&isMemoryCoil(output.type)))problems.push('O endereço '+output.tag+' foi escrito em mais de uma linha.');
+      written.set(output.tag,output.type);
+    });
+  });
+  return problems;
+}
+
 function parseProject(text){
   let doc;
   try{doc=JSON.parse(text);}catch{throw Error('O arquivo precisa conter um projeto Ladder em formato JSON.');}
-  if(doc?.format!=='bancada-ladder'||![1,2,3,4,5].includes(doc.version))throw Error('Formato ou versão de projeto incompatível.');
+  if(doc?.format!=='bancada-ladder'||![1,2,3,4,5,6].includes(doc.version))throw Error('Formato ou versão de projeto incompatível.');
   if(typeof doc.title!=='string'||doc.title.length>100||!Object.hasOwn(cfg,doc.exercise)||!doc.programs)throw Error('O cabeçalho do projeto está incompleto.');
   const programs={};
   for(const [key,plant] of Object.entries(cfg)){
-    const rows=key==='sorter'&&!Object.hasOwn(doc.programs,key)&&doc.exercise!=='sorter'?[]:doc.programs[key];
-    const inputs=new Set([...Object.keys(plant.i),...Object.keys(plant.q),...MEMORY,...TIMERS]);
+    const rows=['sorter','mixer'].includes(key)&&!Object.hasOwn(doc.programs,key)&&doc.exercise!==key?[]:doc.programs[key];
+    const inputs=new Set([...(doc.version>=6?['TRUE']:[]),...Object.keys(plant.i),...Object.keys(plant.q),...MEMORY,...TIMERS]);
     const invalid=()=>{throw Error('Rede Ladder inválida no exercício '+plant.name+'.');};
-    if(!Array.isArray(rows))invalid();
+    if(!Array.isArray(rows)||rows.length>1000)invalid();
     programs[key]=rows.map(row=>{
-      if(!row||!['COIL','TON','SET','RESET'].includes(row.type)||typeof row.tag!=='string'||!Array.isArray(row.branches)||!row.branches.length)invalid();
+      if(!row||!['COIL','TON','SET','RESET',...(doc.version>=6?NUMERIC:[])].includes(row.type)||typeof row.tag!=='string'||!Array.isArray(row.branches)||!row.branches.length)invalid();
       if(isMemoryCoil(row.type)&&doc.version<4)invalid();
       if(row.tag!==''&&!outputTags(row.type,plant).includes(row.tag))invalid();
       if(!Number.isInteger(row.ms)||row.ms<CYCLE||row.ms>60000||row.ms%CYCLE!==0)invalid();
       const branches=row.branches.map(branch=>{
         if(!Array.isArray(branch))invalid();
         function readContact(c){
+          if(c&&doc.version>=6&&Object.hasOwn(COMPARE,c.type)){
+            if(!numericOperand(c.a)||!numericOperand(c.b))invalid();
+            return {type:c.type,a:c.a,b:c.b};
+          }
           if(!c||!inputs.has(c.tag)||!['NO','NC'].includes(c.type))invalid();
           return contact(c.tag,c.type);
         }
-        function readSlot(slot){
+        function readSlot(slot,depth=0){
+          if(depth>12)invalid();
           if(!Array.isArray(slot))return readContact(slot);
           if(doc.version===1||slot.length<2)invalid();
           if(doc.version===2)return slot.map(c=>[readContact(c)]);
           return slot.map(lane=>{
             if(!Array.isArray(lane)||!lane.length)invalid();
-            return lane.map(readSlot);
+            return lane.map(child=>readSlot(child,depth+1));
           });
         }
-        return branch.map(readSlot);
+        return branch.map(child=>readSlot(child));
       });
-      const result={tag:row.tag,branches,type:row.type,ms:row.ms};
+      const readOperands=out=>{
+        if(!NUMERIC.includes(out.type))return {};
+        if(!numericOperand(out.a)||(out.type!=='MOV'&&!numericOperand(out.b)))invalid();
+        return {a:out.a,b:out.type==='MOV'?0:out.b};
+      };
+      const result={tag:row.tag,branches,type:row.type,ms:row.ms,...readOperands(row)};
       if(row.outputs!==undefined){
         if(doc.version<5||!Array.isArray(row.outputs))invalid();
         result.outputs=row.outputs.map(out=>{
-          if(!out||!['COIL','TON','SET','RESET'].includes(out.type)||typeof out.tag!=='string'||(out.tag!==''&&!outputTags(out.type,plant).includes(out.tag))||!Number.isInteger(out.ms)||out.ms<CYCLE||out.ms>60000||out.ms%CYCLE)invalid();
-          return {tag:out.tag,type:out.type,ms:out.ms};
+          if(!out||!['COIL','TON','SET','RESET',...(doc.version>=6?NUMERIC:[])].includes(out.type)||typeof out.tag!=='string'||(out.tag!==''&&!outputTags(out.type,plant).includes(out.tag))||!Number.isInteger(out.ms)||out.ms<CYCLE||out.ms>60000||out.ms%CYCLE)invalid();
+          return {tag:out.tag,type:out.type,ms:out.ms,...readOperands(out)};
         });
       }
       return result;
@@ -563,7 +712,7 @@ el('exportProject').onclick=()=>{
   const programs=allPrograms();
   const rows=Object.values(programs).flat();
   const groups=rows.flatMap(row=>row.branches.flat().filter(Array.isArray));
-  const version=rows.some(row=>row.outputs?.length)?5:rows.some(row=>isMemoryCoil(row.type))?4:groups.some(group=>group.some(lane=>lane.length!==1||Array.isArray(lane[0])))?3:groups.length?2:1;
+  const version=6;
   const data={format:'bancada-ladder',version,title,exercise:id,programs};
   if(version===2){
     data.programs=Object.fromEntries(Object.entries(programs).map(([key,rows])=>[key,rows.map(row=>({
@@ -585,6 +734,7 @@ projectPicker.onchange=async()=>{
   projectPicker.value='';
   if(!file)return;
   try{
+    if(file.size>2000000)throw Error('O arquivo excede o limite de 2 MB.');
     const incoming=parseProject(await file.text());
     if(request!==loadRequest)return;
     const current=allPrograms();
@@ -604,7 +754,7 @@ projectPicker.onchange=async()=>{
 };
 
 const options=(values,selected)=>values.map(([v,label])=>'<option value="'+v+'"'+(v===selected?' selected':'')+'>'+label+'</option>').join('');
-const tags=()=>[...Object.keys(cfg[id].i),...Object.keys(cfg[id].q),...MEMORY,...TIMERS];
+const tags=()=>['TRUE',...Object.keys(cfg[id].i),...Object.keys(cfg[id].q),...MEMORY,...TIMERS];
 const select=(values,selected,field,label)=>'<select data-field="'+field+'" aria-label="'+label+'">'+options(values,selected)+'</select>';
 const asOptions=values=>values.map(v=>[v,v]);
 
@@ -626,13 +776,17 @@ function copyLD(){
 function pasteLD(){
   if(running||!copiedLD)return;
   const {kind}=copiedLD,value=cloneLD(copiedLD.value);
+  try{
+    const probe=kind==='line'?value:kind==='contact'?rung('',[[value]]):{tag:value.tag,type:value.type,ms:value.ms,branches:[[]],...(NUMERIC.includes(value.type)?{a:value.a,b:value.b??1}:{})};
+    validateProgramForScenario(id,[probe]);
+  }catch{notify('Não foi possível colar: a seleção contém endereços ou blocos incompatíveis com este exercício.');return;}
   if(kind==='line'){
     const index=s.program.length?cursor.ri+1:0;s.program.splice(index,0,value);pointAt(index);
   }else{
     if(!s.program.length){s.program.push(rung('',[[]]));pointAt(0);}
     const row=s.program[cursor.ri],bi=cursor.bi??0;
     if(kind==='out'){
-      const out={tag:value.tag,type:value.type,ms:value.ms};
+      const out={tag:value.tag,type:value.type,ms:value.ms,...(NUMERIC.includes(value.type)?{a:value.a,b:value.b??1}:{})};
       (row.outputs??=[]).push(out);pointAt(cursor.ri,0,out,'out');
     }else{
       const branch=row.branches[bi]??row.branches[0];
@@ -679,6 +833,8 @@ function simplifyGroups(sequence){
   }
 }
 const toolList=[
+ ...NUMERIC.map(type=>[type.toLowerCase(),'['+type+']',type,type==='MOV'?'Copiar valor para MW':'Operação matemática '+type]),
+ ...Object.entries(COMPARE).map(([type,symbol])=>[type.toLowerCase(),symbol,type,'Comparar dois valores: '+symbol]),
  ['line','⊞','Rede','Inserir rede após a selecionada'],
  ['no','─┤ ├─','NA','Inserir contato normalmente aberto'],
  ['nc','─┤╱├─','NF','Inserir contato normalmente fechado'],
@@ -696,7 +852,27 @@ const toolList=[
  ['down','↓','Descer','Mover rede para baixo'],
  ['del','×','Excluir','Excluir a seleção (Delete)']
 ];
+
+const groupTools={
+ structure:['line','branch','up','down','copy','paste','undo','del'],
+ contacts:['no','nc','parallel'],
+ compare:Object.keys(COMPARE).map(k=>k.toLowerCase()),
+ move:['mov'],math:['add','sub','mul','div'],
+ outputs:['coil','parallelcoil','set','reset'],timers:['ton']
+};
+const groupPicker=document.createElement('select');groupPicker.id='blockGroup';
+groupPicker.setAttribute('aria-label','Grupo de blocos Ladder');
+groupPicker.innerHTML=options([['structure','Redes e edição'],['contacts','Contatos'],['compare','Comparadores'],['move','Movimentação'],['math','Matemáticos'],['outputs','Saídas e memória'],['timers','Temporizadores']],'contacts');
+el('toolsLD').before(groupPicker);
+function showToolGroup(){for(const b of el('toolsLD').querySelectorAll('[data-tool]'))b.hidden=!groupTools[groupPicker.value].includes(b.dataset.tool);queuePalette();}
+groupPicker.onchange=showToolGroup;
+const escapeLD=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function operandField(field,label,value){
+ return '<label>'+label+'<input data-field="'+field+'" value="'+escapeLD(value)+'" list="numericOperands" maxlength="30" placeholder="AI0, MW0 ou número"></label>';
+}
+
 el('toolsLD').innerHTML=toolList.map(([k,sym,label,title])=>'<button type="button" data-tool="'+k+'" title="'+title+'" aria-label="'+title+'"><b>'+sym+'</b><span>'+label+'</span></button>').join('');
+showToolGroup();
 function inspectLD(){
   const {ri,bi,part,selected:obj}=cursor,row=s.program[ri];
   el('toolsLD').querySelector('[data-tool=undo]').disabled=!undoStack.length;
@@ -709,16 +885,23 @@ function inspectLD(){
     if(part==='contact'&&obj){
       const pos=positionOf(row.branches[bi],obj);
       name+=' / Contato'+(pos?.group?' · paralelo '+(pos.laneIndex+1):'');
-      fields=select([['NO','NA'],['NC','NF']],obj.type,'kind','Tipo de contato')+select(tags().map(t=>[t,address(t)+' · '+(cfg[id].i[t]??cfg[id].q[t]??(t[0]==='M'?'Memória':'Temporizador'))]),obj.tag,'contact','Endereço do contato');
+      fields=Object.hasOwn(COMPARE,obj.type)
+        ?select(Object.entries(COMPARE).map(([type,symbol])=>[type,type+' '+symbol]),obj.type,'kind','Comparação')+operandField('a','Operando A',obj.a)+operandField('b','Operando B',obj.b)
+        :select([['NO','NA'],['NC','NF']],obj.type,'kind','Tipo de contato')+select(tags().map(t=>[t,address(t)+' · '+(cfg[id].i[t]??cfg[id].q[t]??(t==='TRUE'?'Sempre verdadeiro':t[0]==='M'?'Memória':'Temporizador'))]),obj.tag,'contact','Endereço do contato');
     }else if(part==='out'){
       const output=activeOutput(row);
       name+=' / '+(output.type==='TON'?'Temporizador':isMemoryCoil(output.type)?'Bobina '+output.type:'Bobina');
       const outs=outputTags(output.type,cfg[id]);
       fields=select([['','Selecione a saída'],...outs.map(t=>[t,address(t)+' · '+(cfg[id].q[t]??(t[0]==='M'?'Memória':'Temporizador'))])],output.tag,'output','Endereço da saída');
+      if(NUMERIC.includes(output.type)){
+        fields+=operandField('a',output.type==='MOV'?'Origem':'Operando A',output.a??'AI0');
+        if(output.type!=='MOV')fields+=operandField('b','Operando B',output.b??1);
+        fields+='<small>AI: bruto 0–30000 · MW: valor numérico. MOV apenas copia.</small>';
+      }
       if(output.type==='TON')fields+='<label>PT <input data-field="ms" type="number" value="'+output.ms+'" min="50" max="60000" step="50"> ms</label>';
     }else if(part==='branch')name+=' / Ramo '+(bi+1);
   }
-  el('inspectLD').innerHTML='<strong>'+name+'</strong>'+fields;
+  el('inspectLD').innerHTML='<strong>'+name+'</strong>'+fields+'<datalist id="numericOperands">'+[...ANALOG,...WORDS].map(v=>'<option value="'+v+'"></option>').join('')+'</datalist>';
 }
 function renderEditor(){
   if(cursor.ri>=s.program.length)pointAt(Math.max(0,s.program.length-1));
@@ -730,6 +913,7 @@ function renderEditor(){
       return '<div class="localParallel">'+lanes.join('')+'</div>';
     }
     const key=editorContacts.push(slot)-1;
+    if(Object.hasOwn(COMPARE,slot.type))return '<button class="contact numericLD'+(cursor.selected===slot?' selected':'')+'" draggable="false" data-part="contact" data-contact="'+key+'" aria-label="Editar comparador"><small>'+escapeLD(slot.a)+' '+COMPARE[slot.type]+' '+escapeLD(slot.b)+'</small><b>['+slot.type+']</b></button>';
     const selected=cursor.part==='contact'&&cursor.selected===slot?' selected':'';
     return '<button class="contact'+selected+'" draggable="false" data-part="contact" data-contact="'+key+'" aria-label="Editar contato '+address(slot.tag)+'"><small>'+address(slot.tag)+'</small><b>'+(slot.type==='NO'?'─┤ ├─':'─┤╱├─')+'</b></button>';
   }
@@ -738,7 +922,10 @@ function renderEditor(){
       const parts=branch.map(renderSlot).join('');
       return '<div class="branch" data-branch="'+bi+'">'+parts+'<button class="insertLD'+attr('branch',ri,bi)+'" data-part="branch" title="Selecionar o fim deste ramo">+</button></div>';
     }).join('');
-    const outputs=rowOutputs(row).map((out,oi)=>'<button class="action'+(cursor.part==='out'&&cursor.ri===ri&&activeOutput(row)===out?' selected':'')+'" data-part="out" data-output="'+oi+'" title="Editar saída"><small>'+(out.tag?address(out.tag):'Saída')+'</small><b>'+(out.type==='TON'?'[TON]':isMemoryCoil(out.type)?(out.type==='SET'?'─(S)─':'─(R)─'):out.tag?'─( )─':'＋')+'</b>'+(out.type==='TON'?'<sub>'+out.ms+' ms</sub><sub class="elapsed"></sub>':isMemoryCoil(out.type)&&out.tag?'<sub class="memoryValue"></sub>':'')+'</button>').join('');
+    const outputs=rowOutputs(row).map((out,oi)=>{
+      const numeric=NUMERIC.includes(out.type);
+      return '<button class="action'+(numeric?' numericLD':'')+(cursor.part==='out'&&cursor.ri===ri&&activeOutput(row)===out?' selected':'')+'" data-part="out" data-output="'+oi+'" title="Editar saída"><small>'+(out.tag?address(out.tag):'Saída')+'</small><b>'+(numeric?'['+out.type+']':out.type==='TON'?'[TON]':isMemoryCoil(out.type)?(out.type==='SET'?'─(S)─':'─(R)─'):out.tag?'─( )─':'＋')+'</b>'+(numeric?'<sub>'+escapeLD(out.a??'AI0')+(out.type==='MOV'?'':' · '+escapeLD(out.b??1))+'</sub><sub class="wordValue"></sub>':out.type==='TON'?'<sub>'+out.ms+' ms</sub><sub class="elapsed"></sub>':isMemoryCoil(out.type)&&out.tag?'<sub class="memoryValue"></sub>':'')+'</button>';
+    }).join('');
     return '<section class="rung" data-rung="'+ri+'"><button class="network'+attr('line',ri)+'" data-part="line" title="Selecionar rede">'+String(ri+1).padStart(2,'0')+'</button><div class="railScroll"><div class="rail"><div class="branches">'+branches+'</div><div class="outputsLD">'+outputs+'</div></div></div></section>';
   }).join('')||'<button class="startLD" data-new>＋ Inserir primeira rede</button>';
   inspectLD();
@@ -760,7 +947,10 @@ el('toolsLD').onclick=e=>{
   const {ri,bi,selected,part}=cursor,row=s.program[ri];
   if(cmd==='parallel'&&part==='out')cmd='parallelcoil';
   const branch=row.branches[bi]??row.branches[0];
-  if(cmd==='no'||cmd==='nc'||cmd==='parallel'){
+  if(Object.hasOwn(COMPARE,cmd.toUpperCase())){
+    const added={type:cmd.toUpperCase(),a:'AI0',b:0};
+    insertContact(branch,part==='contact'?selected:null,'after',added);pointAt(ri,bi,added,'contact');
+  }else if(cmd==='no'||cmd==='nc'||cmd==='parallel'){
     if(cmd==='parallel'&&!selected)return;
     const added=contact(Object.keys(cfg[id].i)[0],cmd==='nc'?'NC':'NO');
     insertContact(branch,part==='contact'?selected:null,cmd==='parallel'?'below':'after',added);
@@ -768,13 +958,14 @@ el('toolsLD').onclick=e=>{
   }else if(cmd==='branch'){row.branches.push([]);pointAt(ri,row.branches.length-1,null,'branch');}
   else if(cmd==='parallelcoil'){
     const out={tag:'',type:'COIL',ms:2000};(row.outputs??=[]).push(out);pointAt(ri,0,out,'out');
-  }else if(['coil','set','reset','ton'].includes(cmd)){
+  }else if(['coil','set','reset','ton',...NUMERIC.map(t=>t.toLowerCase())].includes(cmd)){
     const type=cmd.toUpperCase();
     let output=activeOutput(row);
     if(output.tag&&output.type===type){
       output={tag:'',type,ms:2000};(row.outputs??=[]).push(output);
     }
     output.type=type;
+    if(NUMERIC.includes(type)){output.a??='AI0';output.b??=1;}
     if(!outputTags(type,cfg[id]).includes(output.tag))output.tag='';
     pointAt(ri,0,output,'out');
   }else if(cmd==='up'||cmd==='down'){
@@ -821,6 +1012,7 @@ function editAddressLD(node){
   const row=s.program[cursor.ri];
   const output=cursor.part==='out',item=output?activeOutput(row):cursor.selected;
   if(!item)return;
+  if(Object.hasOwn(COMPARE,item.type)){inspectLD();el('inspectLD').querySelector('input')?.focus();return;}
   const allowed=output?outputTags(item.type,cfg[id]):tags();
   const input=document.createElement('input');
   input.className='addressEdit';input.value=address(item.tag);
@@ -855,6 +1047,11 @@ function editAddressLD(node){
 el('inspectLD').onchange=e=>{
   if(running)return;
   const row=s.program[cursor.ri],field=e.target.dataset.field,value=e.target.value;
+  if(field==='a'||field==='b'){
+    const raw=value.trim().toUpperCase(),parsed=[...ANALOG,...WORDS].includes(raw)?raw:raw===''?NaN:Number(raw.replace(',','.'));
+    if(!numericOperand(parsed)){notify('Use AI0–AI2, MW0–MW15 ou um número finito de até 1 bilhão.');inspectLD();return;}
+    (cursor.part==='out'?activeOutput(row):cursor.selected)[field]=parsed;
+  }
   if(field==='output')activeOutput(row).tag=value;
   if(field==='ms')activeOutput(row).ms=Math.max(50,Math.min(60000,CYCLE*Math.round((Number(value)||2000)/CYCLE)));
   if(field==='contact')cursor.selected.tag=value;
@@ -949,7 +1146,8 @@ window.addEventListener('pointermove',e=>{
     dragged={...p,node};
     if(e.pointerType!=='mouse')diagram.setPointerCapture(e.pointerId);
     node.classList.add('dragSource');
-    dragBadge.textContent=address(dragged.contact.tag)+' · '+(dragged.contact.type==='NO'?'NA':'NF');
+    const item=dragged.contact;
+    dragBadge.textContent=Object.hasOwn(COMPARE,item.type)?item.type+' · '+item.a+' '+COMPARE[item.type]+' '+item.b:address(item.tag)+' · '+(item.type==='NO'?'NA':'NF');
     dragBadge.hidden=false;swallowClick=true;
   }
   e.preventDefault();
@@ -983,6 +1181,7 @@ window.addEventListener('blur',cancelMove);
 
 document.addEventListener('keydown',e=>{
   if(running||e.repeat||e.altKey||!(e.ctrlKey||e.metaKey)||e.target.matches('input,select,textarea')||e.target.isContentEditable)return;
+  if(!e.target.closest('#ladder,#toolsLD,#inspectLD'))return;
   const key=e.key.toLowerCase();
   if(!['c','v','z'].includes(key)||e.shiftKey)return;
   e.preventDefault();
@@ -1070,7 +1269,47 @@ function syncMap(){
   }
 }
 
+
+const analogPanel=document.createElement('section');analogPanel.id='analogPanel';
+el('controls').after(analogPanel);
+function renderAnalogPanel(){
+  const names=s.mixer?['Nível · 0–100 L','Referência A','Referência B']:['Nível / canal 0','Canal 1','Canal 2'];
+  analogPanel.innerHTML='<div class="analogHeading"><strong>Entradas analógicas</strong><span>0–10 V → 0–30000</span></div>'+
+    ANALOG.map((tag,i)=>{
+      const measured=Boolean(s.mixer||(id==='tank'&&i===0));
+      return '<div class="analogChannel"><label>'+tag+' · '+(id!=='tank'&&!s.mixer&&i===0?'Canal 0':names[i])+'</label><input aria-label="Tensão '+tag+'" data-analog="'+tag+'" type="range" min="0" max="10" step=".01" value="'+s.analog[tag]/3000+'"'+(measured?' disabled':'')+'><output data-raw="'+tag+'"></output></div>';
+    }).join('')+
+    (s.mixer?'<form id="mixerRecipe"><label>Receita A (L)<input name="a" type="number" min="1" max="99" step="1" value="'+s.mixer.targetA+'" required></label><label>Receita B (L)<input name="b" type="number" min="1" max="99" step="1" value="'+s.mixer.targetB+'" required></label><button>Aplicar receita</button></form><p class="analogHelp">Referências não acionam válvulas. Faça os cálculos e a sequência no Ladder.</p><div id="mixerStatus"></div>':'')+
+    '<p class="analogHelp">MOV copia o bruto. Faça a escala nos blocos matemáticos, usando MW0–MW15. Para 100 L: bruto × 100 ÷ 30000.</p><details><summary>Memórias numéricas</summary><div id="wordMonitor">'+WORDS.map(tag=>'<span data-word="'+tag+'"></span>').join('')+'</div></details><output id="numericError" role="status"></output>';
+  if(s.mixer)el('mixerRecipe').onsubmit=event=>{
+    event.preventDefault();if(running)return;
+    const form=event.currentTarget,a=Number(form.elements.a.value),b=Number(form.elements.b.value);
+    if(s.level>.00001){notify('Reinicie a planta para trocar a receita com o tanque vazio.');return;}
+    if(!Number.isFinite(a)||!Number.isFinite(b)||a<1||b<1||a+b>100){notify('Use quantidades positivas com total máximo de 100 L.');return;}
+    s.mixer.targetA=a;s.mixer.targetB=b;sampleAnalog(s);update();
+  };
+}
+analogPanel.addEventListener('input',event=>{
+  const tag=event.target.dataset.analog;if(!ANALOG.includes(tag)||s.mixer||(id==='tank'&&tag==='AI0'))return;
+  const volts=Number(event.target.value);if(!Number.isFinite(volts))return;
+  s.analog[tag]=Math.round(Math.max(0,Math.min(10,volts))*3000);update(false);
+});
+function updateAnalogPanel(){
+  for(const tag of ANALOG){
+    const value=s.analog[tag]??0,input=analogPanel.querySelector('[data-analog="'+tag+'"]'),output=analogPanel.querySelector('[data-raw="'+tag+'"]');
+    if(input&&document.activeElement!==input)input.value=value/3000;
+    if(output)output.textContent=value+' · '+(value/3000).toFixed(2)+' V';
+  }
+  for(const node of analogPanel.querySelectorAll('[data-word]'))node.textContent=node.dataset.word+' = '+Number((s.words[node.dataset.word]??0).toFixed(3));
+  if(s.mixer&&el('mixerStatus')){
+    const m=s.mixer;el('mixerStatus').textContent='Tanque: '+s.level.toFixed(1)+' L · Mistura: '+(m.mixedMs/1000).toFixed(1)+' s · Aprovados: '+m.good+'/'+m.batches+(m.last?' · '+m.last:'');
+    for(const input of el('mixerRecipe').elements)input.disabled=running;
+  }
+  if(el('numericError'))el('numericError').textContent=s.errors.join(' ')||(s.mixer?.warning??'');
+}
+
 function renderPlantControls(){
+  renderAnalogPanel();
   makeMap();
   el('cylinderView').hidden=!s.sorter;
   el('sortFeed').hidden=id!=='sorter';
@@ -1110,7 +1349,9 @@ function clearCheck(){notify(openResults);}
 function resetProcess(){
   priorPose=null;lastUi="";
   clearHeld();
+  const targets=s.mixer?[s.mixer.targetA,s.mixer.targetB]:null;
   s=newState(id,s.program);
+  if(targets){[s.mixer.targetA,s.mixer.targetB]=targets;sampleAnalog(s);}
   pulses={};
 }
 function setRun(value){
@@ -1121,13 +1362,14 @@ function setRun(value){
   lastTime=performance.now();
   budget=0;
   if(!value){
-    s.elapsed={};s.bits={};s.trace=[];s.unsafe=false;
+    s.elapsed={};s.bits={};s.trace=[];s.unsafe=false;s.errors=[];
     for(const tag of Object.keys(pulses))s.inputs[tag]=false;
     pulses={};
   }
   update();
 }
 function update(paint=true){
+  updateAnalogPanel();
   syncMap();
   el('mode').classList.toggle('live',running);
   el('mode').textContent=running?'RUN':'STOP';
@@ -1137,7 +1379,13 @@ function update(paint=true){
   el('stop').disabled=!running&&!s.trace.length;
   el('toolsLD').inert=running;el('inspectLD').inert=running;
   el('clear').disabled=running;
-  el('ladder').inert=running;
+  groupPicker.disabled=running;
+  el('ladder').setAttribute('aria-readonly',String(running));
+  // Keep the scroll container interactive in RUN; only lock editing controls.
+  el('ladder').inert=false;
+  el('ladder').dataset.running=String(running);
+  el('ladder').querySelectorAll('button').forEach(button=>{button.disabled=running;});
+  el('ladder').querySelectorAll('.insertLD').forEach(button=>{button.hidden=running;});
   el('ladder').querySelectorAll('.rung').forEach((node,ri)=>{
     const row=s.program[ri];
     const trace=s.trace[ri];
@@ -1148,7 +1396,8 @@ function update(paint=true){
     });
     node.querySelectorAll('.action').forEach((action,oi)=>{
       const output=rowOutputs(row)[oi],latch=isMemoryCoil(output.type);
-      action.classList.toggle('power',Boolean(output.tag&&(latch?trace?.power:on(s,output.tag))));
+      action.classList.toggle('power',Boolean(output.tag&&((latch||NUMERIC.includes(output.type))?trace?.power:on(s,output.tag))));
+      const word=action.querySelector('.wordValue');if(word)word.textContent=output.tag?String(Number((s.words[output.tag]??0).toFixed(3))):'';
       const bit=action.querySelector('.memoryValue');
       if(bit)bit.textContent=trace?output.tag+' = '+Number(on(s,output.tag)):'';
       const timer=action.querySelector('.elapsed');
@@ -1168,6 +1417,7 @@ function update(paint=true){
   if(id==='fan')summary=s.unsafe?'Falha: Q1 e Q2 simultâneos':on(s,'Q1')?'Partida em estrela':on(s,'Q2')?'Contator triângulo acionado':'Exaustor em espera';
   if(id==='belt')summary=s.inputs.I2?'Caixa no sensor':on(s,'Q0')?'Esteira em movimento':'Esteira parada';
   if(id==='tank')summary='Nível: '+Math.round(s.level)+'%'+(on(s,'Q0')?' · bomba acionada':'');
+  if(s.mixer)summary='Nível '+s.level.toFixed(1)+' L · AI0 '+s.analog.AI0+' · Lotes '+s.mixer.good+'/'+s.mixer.batches;
   if(s.sorter){summary=on(s,'Q0')?'Esteira em movimento':'Esteira parada';updateSorterPanel();}
   el('machine').textContent=summary;
   if(paint){if(workshop)workshop.draw();else renderMachine();}
@@ -1175,14 +1425,10 @@ function update(paint=true){
 function edit(){
   const next=JSON.stringify(s.program);
   if(next!==editorSnapshot){undoStack.push(editorSnapshot);if(undoStack.length>100)undoStack.shift();editorSnapshot=next;}
-  s.bits={};s.elapsed={};s.trace=[];s.unsafe=false;
+  s.bits={};s.elapsed={};s.trace=[];s.unsafe=false;s.errors=[];
   renderEditor();persist();clearCheck();update();
 }
-function sourceInputs(){
-  if(s.sorter)sortSensors(s);
-  if(id==='belt')s.inputs.I2=s.position>=.91;
-  if(id==='tank'){s.inputs.I2=s.level<=25;s.inputs.I3=s.level>=80;}
-}
+function sourceInputs(){sampleSensors(s);}
 function loadScenario(){
   undoStack=[];editorSnapshot=JSON.stringify(s.program);
   pointAt(0);
@@ -1218,31 +1464,21 @@ el('controls').onclick=e=>{
   sourceInputs();update();
 };
 el('test').onclick=()=>{
-  const problems=[];
-  const written=new Map();
-  s.program.forEach((row,ri)=>{
-    if(!row.branches.some(branch=>branch.length))return;
-    rowOutputs(row).forEach(row=>{
-    if(!row.tag){problems.push('Linha '+(ri+1)+' precisa de um endereço de saída.');return;}
-    const previous=written.get(row.tag);
-    if(previous&&!(isMemoryCoil(previous)&&isMemoryCoil(row.type)))problems.push('O endereço '+row.tag+' foi escrito em mais de uma linha.');
-    written.set(row.tag,row.type);
-    });
-  });
+  const problems=programProblems(s.program);
   if(problems.length){notify(problems.join(' '));return;}
   const results=check(id,s.program);
   const passed=results.filter(result=>result.ok).length;
   el('results').innerHTML='<strong>'+passed+' de '+results.length+' testes passaram</strong><ul class="validation">'+results.map(({ok,label})=>'<li class="'+(ok?'ok':'fail')+'">'+(ok?'Passou':'Falhou')+' · '+label+'</li>').join('')+'</ul>';
 };
 let lastTime=performance.now(),budget=0,lastUi='',priorPose=null;
-function motionPose(){return s.sorter?[s.sorter.slide,s.position,s.sorter.travel,...s.sorter.stroke]:[s.angle,s.position,s.level];}
+function motionPose(){return s.sorter?[s.sorter.slide,s.position,s.sorter.travel,...s.sorter.stroke]:s.mixer?[s.angle,0,s.level,s.mixer.stockA,s.mixer.stockB,s.level?s.mixer.b/s.level:0]:[s.angle,s.position,s.level];}
 function loop(now){
-  if(running && window.labActive){
+  if(running && window.labActive && !document.hidden){
     budget+=Math.min(250,Math.max(0,now-lastTime));
     let scanned=false;
     while(budget>=CYCLE){priorPose=motionPose();cycle();budget-=CYCLE;scanned=true;}
     if(scanned){
-      const signature=JSON.stringify([s.inputs,s.bits,s.elapsed,s.trace,s.consume,s.unsafe,Math.round(s.level),s.sorter?.counts,s.sorter?.bin,s.sorter?.piece?.height,s.sorter?.queue.length]);
+      const signature=JSON.stringify([s.analog,s.words,s.errors,s.mixer?.mixedMs,s.mixer?.batches,s.mixer?.last,s.mixer?.warning,s.inputs,s.bits,s.elapsed,s.trace,s.consume,s.unsafe,Math.round(s.level),s.sorter?.counts,s.sorter?.bin,s.sorter?.piece?.height,s.sorter?.queue.length]);
       if(lastUi!==signature){update(false);lastUi=signature;}
     }
     const pose=motionPose();
@@ -1394,7 +1630,7 @@ function renderMachine(){
   for(let y=-120;y<=120;y+=40)route([iso(-219,y,1),iso(237,y,1)],'#cadcdb',1);
   if(id==='fan')fan();
   if(id==='belt')belt();
-  if(id==='tank')tank();
+  if(id==='tank'||s.mixer)tank();
 }
 
 // Geometria em coordenadas de mundo. Um único buffer reúne as faces de cada planta.
@@ -1433,7 +1669,7 @@ function createWorkshop(canvas3d){
   }
 
   if(gl){
-  const vertex=`attribute vec3 pos,normal,color;\nattribute float objectId,part;\nuniform mediump vec3 eye;\nuniform vec3 right,up,forward,motion,pistons;\nuniform float zoom,aspect;\nvarying mediump vec3 N,C,W;\nvarying mediump float Id;\nuniform bool baking;\nvec3 lampSpace(vec3 p){\n  vec3 q=p-vec3(0.,1.35,0.);\n  return vec3(dot(q,vec3(.776,0.,.631))*.19,dot(q,vec3(.438,.719,-.539))*.23,-dot(q,vec3(-.453,.697,.558))*.16);\n}\nvoid main(){\n vec3 p=pos,n=normal;\n if(part==1.){\n   float a=motion.x;mat2 r=mat2(cos(a),sin(a),-sin(a),cos(a));\n   p.xy=vec2(-1.,1.99)+r*(p.xy-vec2(-1.,1.99));n.xy=r*n.xy;\n }else if(part==2.)p.x+=motion.y*4.94;\n else if(part==3.)p.x+=mod(motion.y*4.7,.238);\n else if(part==4.)p.y=.23+(p.y-.23)*(.07+2.42*motion.z*.01);\n else if(part==5.)p.y=3.+(p.y-3.)*(2.70-2.42*motion.z*.01)/2.70;\n if(part==6.){p.x+=7.10*motion.y;float endT=clamp((7.10*motion.y-${(finalRelease*sortBeltLength).toFixed(4)})/${finalChuteLength},0.,1.);p.y-=.50*min(endT/.78,1.)+.432*pow(max((endT-.78)/.22,0.),2.);p.z+=1.75*motion.x;float z=1.75*motion.x;p.y-=.40*clamp((z-${descentStart})/(1.55-${descentStart}),0.,1.)+.52*pow(clamp((z-1.55)/.20,0.,1.),2.);}\n else if(part==7.)p.x+=mod(motion.z*7.10,.24);\n else if(part==8.)p.z+=pistons.x*${pistonTravel};\n else if(part==9.)p.z+=pistons.y*${pistonTravel};\n else if(part==10.)p.z+=pistons.z*${pistonTravel};\n else if(part>=11.&&part<=13.){float stroke=part==11.?pistons.x:(part==12.?pistons.y:pistons.z);p.z+=clamp((p.z+.77)/.20,0.,1.)*stroke*${pistonTravel};}\n vec3 v=p-eye;float d=dot(v,forward);\n gl_Position=vec4(dot(v,right)*zoom/aspect,dot(v,up)*zoom,1.002*d-.2002,d);\n if(baking)gl_Position=vec4(lampSpace(p),1.);\n N=n;C=color;W=p;Id=objectId;\n}`;
+  const vertex=`attribute vec3 pos,normal,color;\nattribute float objectId,part;\nuniform mediump vec3 eye;\nuniform vec3 right,up,forward,motion,pistons;\nuniform float zoom,aspect;\nvarying mediump vec3 N,C,W;\nvarying mediump float Id;\nuniform bool baking;\nvec3 lampSpace(vec3 p){\n  vec3 q=p-vec3(0.,1.35,0.);\n  return vec3(dot(q,vec3(.776,0.,.631))*.19,dot(q,vec3(.438,.719,-.539))*.23,-dot(q,vec3(-.453,.697,.558))*.16);\n}\nvoid main(){\n vec3 p=pos,n=normal;\n if(part==1.){\n   float a=motion.x;mat2 r=mat2(cos(a),sin(a),-sin(a),cos(a));\n   p.xy=vec2(-1.,1.99)+r*(p.xy-vec2(-1.,1.99));n.xy=r*n.xy;\n }else if(part==2.)p.x+=motion.y*4.94;\n else if(part==3.)p.x+=mod(motion.y*4.7,.238);\n else if(part==4.)p.y=.23+(p.y-.23)*(.07+2.42*motion.z*.01);\n else if(part==5.)p.y=3.+(p.y-3.)*(2.70-2.42*motion.z*.01)/2.70;\n if(part==6.){p.x+=7.10*motion.y;float endT=clamp((7.10*motion.y-${(finalRelease*sortBeltLength).toFixed(4)})/${finalChuteLength},0.,1.);p.y-=.50*min(endT/.78,1.)+.432*pow(max((endT-.78)/.22,0.),2.);p.z+=1.75*motion.x;float z=1.75*motion.x;p.y-=.40*clamp((z-${descentStart})/(1.55-${descentStart}),0.,1.)+.52*pow(clamp((z-1.55)/.20,0.,1.),2.);}\n else if(part==7.)p.x+=mod(motion.z*7.10,.24);\n else if(part==8.)p.z+=pistons.x*${pistonTravel};\n else if(part==9.)p.z+=pistons.y*${pistonTravel};\n else if(part==10.)p.z+=pistons.z*${pistonTravel};\n else if(part>=11.&&part<=13.){float stroke=part==11.?pistons.x:(part==12.?pistons.y:pistons.z);p.z+=clamp((p.z+.77)/.20,0.,1.)*stroke*${pistonTravel};}\n if(part==14.){float a=motion.x;mat2 r=mat2(cos(a),sin(a),-sin(a),cos(a));p.xz=r*p.xz;n.xz=r*n.xz;}\n else if(part==15.)p.y=.83+(p.y-.83)*max(.001,2.47*motion.z*.01);\n else if(part==16.)p.y=.65+(p.y-.65)*max(.001,2.0*pistons.x*.01);\n else if(part==17.)p.y=.65+(p.y-.65)*max(.001,2.0*pistons.y*.01);\n else if(part==18.)p.y=3.45+(p.y-3.45)*(2.62-2.47*motion.z*.01)/2.60;\n vec3 v=p-eye;float d=dot(v,forward);\n gl_Position=vec4(dot(v,right)*zoom/aspect,dot(v,up)*zoom,1.002*d-.2002,d);\n if(baking)gl_Position=vec4(lampSpace(p),1.);\n N=n;C=color;if(part==15.)C=mix(vec3(.16,.50,.57),vec3(.81,.64,.21),pistons.z);W=p;Id=objectId;\n}`;
   const fragment="precision highp float;\nvarying mediump vec3 N,C,W;\nvarying mediump float Id;\nuniform mediump vec3 eye;\nuniform bool picking;\nuniform float station;\nuniform sampler2D shadowTex;\nuniform bool useShadow,baking;\nvec3 lampSpace(vec3 p){\n  vec3 q=p-vec3(0.,1.35,0.);\n  return vec3(dot(q,vec3(.776,0.,.631))*.19,dot(q,vec3(.438,.719,-.539))*.23,-dot(q,vec3(-.453,.697,.558))*.16);\n}\nfloat visibility(vec3 pos,float ndl){\n  if(!useShadow)return 1.;\n  vec3 uvz=lampSpace(pos)*.5+.5;\n  if(min(uvz.x,uvz.y)<.003||max(uvz.x,uvz.y)>.997)return 1.;\n  float lit=0.;\n  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){\n    vec2 code=texture2D(shadowTex,uvz.xy+vec2(float(i),float(j))*.0015).rg;\n    lit+=step(uvz.z-.0014-.001*(1.-ndl),code.x+code.y/255.);\n  }\n  return .32+.68*lit/9.;\n}\nfloat shade(vec2 p,vec2 center,vec2 size){\n  vec2 delta=(p-center)/size;\n  return exp(-dot(delta,delta)*2.0);\n}\nvoid main(){\n  if(baking){float depth=gl_FragCoord.z;gl_FragColor=vec4(floor(depth*255.)/255.,fract(depth*255.),0.,1.);return;}\n  if(picking){gl_FragColor=vec4(Id/255.,0.,0.,1.);return;}\n  vec3 n=normalize(N), view=normalize(eye-W);\n  if(dot(n,view)<0.)n=-n;\n  vec3 key=normalize(vec3(-.65,1.,.8)), rim=normalize(vec3(.8,.7,-.9));\n  float diffuse=max(dot(n,key),0.);float vis=visibility(W,diffuse);\n  float edge=pow(1.-max(dot(n,view),0.),3.);\n  vec3 reflected=reflect(-view,n);\n  float strip=pow(max(0.,1.-abs(reflected.y-.64)*2.8),7.);\n  float metal=1.-smoothstep(.08,.31,max(C.r,max(C.g,C.b))-min(C.r,min(C.g,C.b)));\n  vec3 light=vec3(.34,.38,.46)+diffuse*vis*vec3(.87,.81,.74)+max(dot(n,rim),0.)*vec3(.27,.18,.18);\n  vec3 rgb=C*light+vec3(.81,.85,.9)*(strip*.14*metal+pow(max(dot(n,normalize(key+view)),0.),48.)*.31);\n  vec3 natural=C;\n  float brushed=step(.22,W.y)*step(abs(W.z),2.1)*step(abs(W.x),4.4)*(sin(W.y*180.+sin(W.x*13.)*.7)*.5+.5)*.009;\n  rgb+=metal*(vec3(.74,.82,.91)*pow(max(reflected.y,0.),5.)*.20+brushed)*vis;\n  float card=1.-smoothstep(.01,.08,distance(natural,vec3(.733,.537,.333)));\n  rgb*=1.+card*.035*sin(74.*W.y+4.*W.x);\n  rgb+=edge*vec3(.075,.067,.084);\n  if(W.y>-.26 && W.y<.032){\n    vec2 p=W.xz;\n    float shadow=shade(p,vec2(2.83,-.76),vec2(1.27,.87));\n    if(station<.5)shadow+=shade(p,vec2(-.53,-.57),vec2(1.87,.94));\n    else if(station<1.5)shadow+=shade(p,vec2(-.53,-.29),vec2(3.35,1.1));\n    else shadow+=shade(p,vec2(.80,-.54),vec2(1.67,1.53))+shade(p,vec2(-2.28,.07),vec2(1.3,.87));\n    rgb*=1.-.32*clamp(shadow,0.,1.);\n  }\n  if(W.y>.24 && C.b>C.r*1.9 && C.g>C.r*1.9){\n    float ripple=sin(14.*W.x+8.*W.z+9.*W.y)*sin(9.*W.z-6.*W.x);\n    float reflection=pow(1.-max(dot(n,view),0.),2.);rgb+=vec3(.06,.12,.15)*reflection+vec3(.003,.012,.016)*ripple;\n  }\n  gl_FragColor=vec4(clamp(rgb,0.,1.),1.);\n}";
   function shader(type,src){const sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh;}
   program=gl.createProgram();
@@ -1955,6 +2191,63 @@ function createWorkshop(canvas3d){
     mark([x,2.98,z],Math.round(s.level)+'% · Reservatório','tankInfo');
   }
 
+
+  function mixerModel(){
+    const m=s.mixer,R=1.14;
+    // Tanques em corte didático: o casco aberto permite enxergar nível e hélices.
+    function vessel(x,z,r,bottom,top){
+      tube([x,bottom-.10,z],[x,bottom,z],r+.06,steel,40);
+      for(let i=0;i<40;i++){
+        const a=i*tau/40,b=(i+1)*tau/40,p=(t,y,rr=r)=>[x+Math.sin(t)*rr,y,z+Math.cos(t)*rr];
+        if(i>=8&&i<=31)face(p(b,bottom),p(a,bottom),p(a,top),'#a9b8bd',0,p(b,top));
+        for(const y of [bottom,top-.07])face(p(b,y,r+.02),p(a,y,r+.02),p(a,y+.07,r+.02),steel,0,p(b,y+.07,r+.02));
+      }
+      for(const side of [-1,1])pipe([[x+side*r*.95,bottom,z+r*.3],[x+side*r*.95,top,z+r*.3]],.035,dark);
+    }
+    for(const x of [-.88,.88])for(const z of [-.78,.78]){
+      foot(x,z,.18);box(x,.18,z,.09,.58,.09,steel);
+    }
+    vessel(0,0,R,.82,3.38);
+    part=15;tube([0,.83,0],[0,1.83,0],R-.07,'#287f90',40);part=0;
+    // Régua de nível e transmissor AI0.
+    box(-.94,.84,.74,.1,2.45,.04,black);
+    for(let i=0;i<=20;i++)box(-.94,.85+i*.121,.77,i%5===0?.1:.055,.012,.012,'#ece7dc');
+    box(.78,3.38,0,.3,.22,.32,dark);box(.78,3.605,0,.19,.015,.2,'#54ccd9');
+    tube([.78,.87,0],[.78,3.38,0],.018,steel,10);
+    box(0,3.39,0,.68,.13,.66,dark);tube([0,3.52,0],[0,4.03,0],.23,teal,24);
+    for(let i=0;i<12;i++){const a=i*tau/12;box(.23*Math.cos(a),3.56,.23*Math.sin(a),.035,.41,.035,steel);}
+    tube([0,4.03,0],[0,4.11,0],.27,black,24);
+    tube([0,.99,0],[0,3.53,0],.045,steel,16);
+    part=14;
+    for(const y of [1.12,1.75]){
+      box(0,y,0,1.68,.05,.12,steel);box(-.74,y-.1,0,.25,.23,.08,steel);box(.74,y-.1,0,.25,.23,.08,steel);
+      box(0,y,0,.12,.05,1.68,steel);
+    }
+    part=0;
+    for(const [i,x,color] of [[0,-2.6,'#329eb8'],[1,2.6,'#e6a834']]){
+      for(const dx of [-.40,.40])for(const dz of [-.36,.36]){foot(x+dx,-.55+dz,.16);box(x+dx,.16,-.55+dz,.065,.47,.065,steel);}
+      vessel(x,-.55,.66,.64,2.72);
+      part=16+i;tube([x,.65,-.55],[x,1.65,-.55],.60,color,32);part=0;
+      box(x,2.75,-.55,.28,.18,.25,dark);
+      const sign=x<0?-1:1,q='Q'+i;
+      bentPipe([[x,.75,-.55],[x,.75,.76],[sign*1.65,.75,.76],[sign*1.65,3.7,.76],[sign*.44,3.7,.76],[sign*.44,3.45,.12]],.07,steel);
+      box(sign*1.97,.66,.76,.33,.2,.24,dark);box(sign*1.97,.86,.76,.22,.24,.2,on(s,q)?'#49c58e':teal);
+      for(const y of [1.05,3.35])tube([sign*1.65,y,.76],[sign*1.65,y+.045,.76],.11,steel,16);
+      if(on(s,q)&&(i?m.stockB:m.stockA)>.00001){part=18;tube([sign*.44,.85,.12],[sign*.44,3.45,.12],.038,color,12);part=0;}
+      mark([x,2.96,-.55],i?'B · AI2':'A · AI1',i?'mixerB':'mixerA');
+    }
+    bentPipe([[0,.80,0],[0,.47,0],[0,.47,1.58],[1.05,.47,1.58],[1.05,.25,1.58]],.095,steel);
+    box(0,.36,1.1,.3,.23,.35,dark);box(.22,.41,1.1,.2,.19,.23,on(s,'Q3')?'#49c58e':teal);
+    box(1.05,.02,1.57,1.05,.12,.66,dark);
+    if(on(s,'Q3')&&s.level>0)tube([1.05,.25,1.58],[1.05,.14,1.58],.066,'#3faaba',12);
+    cabinet(3.10,-1.80);
+    tube([3.10,2.33,-1.80],[3.10,2.61,-1.80],.028,steel,10);
+    tube([3.10,2.61,-1.80],[3.10,2.78,-1.80],.075,on(s,'Q4')?'#58e5a0':'#285244',16);
+    mark([0,3.6,.15],'Tanque · AI0','mixerLevel');
+    mark([0,4.20,0],'Q0.2 · Agitador','mixerMotor');
+    mark([.25,.69,1.12],'Q0.3 · Descarga','mixerDrain');
+  }
+
   const pixels=gl?null:canvas3d.getContext('2d');
   let cpuMesh=[],pickedFaces=[],latestMoving=[];
   
@@ -1963,6 +2256,10 @@ function createWorkshop(canvas3d){
     const [x,y,z]=p;
     const pose=shownPose??motionPose();
     const [angle,position,level]=pose;
+    if(part===14)return [x*Math.cos(angle)-z*Math.sin(angle),y,x*Math.sin(angle)+z*Math.cos(angle)];
+    if(part===15)return [x,.83+(y-.83)*Math.max(.001,2.47*level/100),z];
+    if(part===16||part===17)return [x,.65+(y-.65)*Math.max(.001,2*pose[part-13]/100),z];
+    if(part===18)return [x,3.45+(y-3.45)*(2.62-2.47*level/100)/2.60,z];
     if(part===6){
       const lateral=chuteEnd*angle;
       const slope=Math.max(0,Math.min(1,(lateral-descentStart)/(1.55-descentStart)));
@@ -2051,13 +2348,13 @@ function createWorkshop(canvas3d){
     forward=unit(sub(focus,eye));right=unit(cross(forward,[0,1,0]));up=cross(right,forward);
     const key=[id,s.sorter?.piece?.height,s.sorter?.piece?.material,s.sorter?.counts.join(','),s.consume,...Object.keys(cfg[id].i).map(tag=>on(s,tag)),...Object.keys(cfg[id].q).map(tag=>on(s,tag))].join('|');
     if(key!==lastKey){
-      verts=[];anchors=[];actions=[];base();const baseLength=verts.length;machineStart=baseLength/11;({fan:fanModel,belt:beltModel,tank:tankModel,sorter:sorterModel})[id]();
+      verts=[];anchors=[];actions=[];base();const baseLength=verts.length;machineStart=baseLength/11;({fan:fanModel,belt:beltModel,tank:tankModel,sorter:sorterModel,mixer:mixerModel})[id]();
       if(!gl)cpuGeometry(baseLength);else gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(verts),gl.STATIC_DRAW);count=verts.length/11;verts=[];lastKey=key;
     }
     if(!gl){drawSoftware(aspect);placeLabels(aspect);return;}
     const pose=shownPose??motionPose();
     gl.uniform3fv(u.motion,pose.slice(0,3));
-    gl.uniform3fv(u.pistons,s.sorter?pose.slice(3):[0,0,0]);
+    gl.uniform3fv(u.pistons,(s.sorter||s.mixer)?pose.slice(3):[0,0,0]);
     if(!picking)updateShadows(pose,key);
     gl.viewport(0,0,canvas3d.width,canvas3d.height);
     gl.clearColor(...(picking?[0,0,0,1]:[.24,.27,.31,1]));gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
@@ -2070,6 +2367,9 @@ function createWorkshop(canvas3d){
     const layer=el('labels3d');
     while(layer.children.length>anchors.length)layer.lastChild.remove();
     anchors.forEach(({point,text,action},i)=>{
+      if(action==='mixerLevel')text='AI0 · '+s.analog.AI0+' · '+s.level.toFixed(1)+' L';
+      if(action==='mixerA')text='A · '+s.mixer.stockA.toFixed(0)+' L · AI1 '+s.analog.AI1;
+      if(action==='mixerB')text='B · '+s.mixer.stockB.toFixed(0)+' L · AI2 '+s.analog.AI2;
       if(action==='box')point=transformed(point,2);
       if(action==='tankInfo')text=Math.round(s.level)+'% · Reservatório';
       let node=layer.children[i];if(!node){node=document.createElement('button');layer.appendChild(node);}
@@ -2093,6 +2393,7 @@ function createWorkshop(canvas3d){
     draw();return actions[pixel[0]-1];
   }
   function interact(action){
+    if(action?.startsWith('mixer')){el('sceneHint').textContent='Misturador · '+el('machine').textContent+' · Use o painel do CLP para partida/parada.';return;}
     if(action?.startsWith('height')){
       const tag='I'+(2+Number(action.slice(6)));
       el('sceneHint').textContent=address(tag)+' · '+cfg.sorter.i[tag]+' · '+(on(s,tag)?'peça detectada':'livre');return;
@@ -2121,8 +2422,8 @@ function createWorkshop(canvas3d){
     focus=[1.67,1.00,-.90];yaw=-.48;pitch=.68;distance=4.45;draw();
   };
   function homeCamera(){
-    focus=[s.sorter?.55:0,1.28,0];
-    yaw=s.sorter ? .12 : .39;pitch=s.sorter ? .47 : .33;distance=s.sorter?8.85:9.35;
+    focus=[s.sorter?.55:0,s.mixer?1.85:1.28,0];
+    yaw=s.sorter ? .12 : .39;pitch=s.sorter ? .47 : .33;distance=s.sorter?8.85:s.mixer?10.8:9.35;
   }
   el('viewHome').onclick=()=>{homeCamera();draw();};
   canvas3d.onkeydown=e=>{
@@ -2155,8 +2456,11 @@ canvas.hidden=Boolean(workshop);
 canvas.style.display=workshop?'none':'block';
 if(!workshop){el('stage').style.display='none';canvas.title='Vista isométrica de compatibilidade';}
 
-window.addEventListener('lab-visibility-change',event=>{if(!event.detail.active)releaseAll();lastTime=performance.now();});
+function resetFrameClock(){lastTime=performance.now();budget=0;priorPose=null;}
+window.addEventListener('lab-visibility-change',event=>{if(!event.detail.active)releaseAll();resetFrameClock();});
+document.addEventListener('visibilitychange',resetFrameClock);
 loadScenario();
+if(storageWarning)projectStatus.textContent=storageWarning;
 requestAnimationFrame(loop);
 </script>
 </body></html>
